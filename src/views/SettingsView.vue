@@ -1,10 +1,5 @@
 <template>
   <div class="pb-16">
-    <header class="bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700">
-      <div class="max-w-7xl mx-auto px-4 py-4">
-        <h1 class="text-lg font-semibold text-gray-900 dark:text-white">Settings</h1>
-      </div>
-    </header>
 
     <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
       <!-- Server Settings -->

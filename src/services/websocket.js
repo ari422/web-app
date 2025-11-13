@@ -1,39 +1,43 @@
-import { useAppStore } from '../stores/app'
-
 class WebSocketService {
   constructor() {
-    this.store = useAppStore()
     this.ws = null
     this.reconnectAttempts = 0
     this.maxReconnectAttempts = 5
   }
 
-  connect() {
+  async connect(store) {
+    // Pastikan hanya connect untuk bot utama
+    if (!store.mainBot || !store.mainBot.isLoggedIn) {
+      throw new Error('Main bot not logged in')
+    }
+
     return new Promise((resolve, reject) => {
       try {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-        const wsUrl = `${protocol}//${this.store.serverUrl}/ws`
+        const wsUrl = `${protocol}//${store.serverUrl}/ws`
         
         this.ws = new WebSocket(wsUrl)
         
         this.ws.onopen = () => {
-          this.store.addLog({ type: 'success', message: 'WebSocket connected' })
+          store.setMainBotWSStatus(true)
+          store.addLog({ type: 'success', message: 'Main bot WebSocket connected' })
           this.reconnectAttempts = 0
-          this.identify()
+          this.identify(store)
           resolve()
         }
 
         this.ws.onmessage = (event) => {
-          this.handleMessage(event.data)
+          this.handleMessage(event.data, store)
         }
 
         this.ws.onclose = () => {
-          this.store.addLog({ type: 'warning', message: 'WebSocket disconnected' })
-          this.handleReconnect()
+          store.setMainBotWSStatus(false)
+          store.addLog({ type: 'warning', message: 'Main bot WebSocket disconnected' })
+          this.handleReconnect(store)
         }
 
         this.ws.onerror = (error) => {
-          this.store.addLog({ type: 'error', message: `WebSocket error: ${error}` })
+          store.addLog({ type: 'error', message: `Main bot WebSocket error: ${error}` })
           reject(error)
         }
       } catch (error) {
@@ -42,50 +46,54 @@ class WebSocketService {
     })
   }
 
-  identify() {
-    if (this.ws && this.store.mainBot.id) {
+
+  identify(store) {
+    if (this.ws && store.mainBot.id) {
       const identifyMsg = {
         type: 'identify',
-        userId: this.store.mainBot.id
+        userId: store.mainBot.id
       }
       this.ws.send(JSON.stringify(identifyMsg))
     }
   }
 
-  handleMessage(data) {
+  async handleMessage(data, store) {
     try {
       const message = JSON.parse(data)
-      this.store.addLog({ type: 'info', message: `WS Received: ${message.type}` })
+      store.addLog({ type: 'info', message: `WS Received: ${message.type}` })
 
       if (message.type === 'new_message' && message.data.messageType === 'voucher') {
-        this.handleVoucher(message.data.id)
+        await this.handleVoucher(message.data.id, store)
       }
     } catch (error) {
-      this.store.addLog({ type: 'error', message: `Error parsing WS message: ${error.message}` })
+      store.addLog({ type: 'error', message: `Error parsing WS message: ${error.message}` })
     }
   }
 
-  async handleVoucher(voucherId) {
+  async handleVoucher(voucherId, store) {
     const parts = voucherId.split('_')
     if (parts.length > 1 && parts[0] === 'voucher') {
       const voucherCode = parts[1]
-      this.store.addLog({ type: 'info', message: `Voucher detected: ${voucherCode}` })
+      store.addLog({ type: 'info', message: `Voucher detected: ${voucherCode}` })
       
-      // Trigger mass claim for all bots
-      await this.massClaimVoucher(voucherCode)
+      // Mass claim untuk semua bot
+      await this.massClaimVoucher(voucherCode, store)
     }
   }
 
-  async massClaimVoucher(voucherCode) {
-    const claims = this.store.bots.map(async (bot) => {
+  async massClaimVoucher(voucherCode, store) {
+    const apiService = await import('./api').then(module => module.default)
+    
+    const claims = store.bots.map(async (bot) => {
       if (bot.autoPost) {
         const success = await apiService.sendMessage(
-          this.store.roomTarget, 
+          store.roomTarget, 
           `/get ${voucherCode}`,
-          bot.session
+          bot.session,
+          store
         )
         
-        this.store.addLog({
+        store.addLog({
           type: success ? 'success' : 'error',
           message: `${bot.username} ${success ? 'berhasil' : 'gagal'} claim voucher: ${voucherCode}`
         })
@@ -95,12 +103,12 @@ class WebSocketService {
     await Promise.all(claims)
   }
 
-  handleReconnect() {
+  handleReconnect(store) {
     if (this.reconnectAttempts < this.maxReconnectAttempts) {
       this.reconnectAttempts++
       setTimeout(() => {
-        this.store.addLog({ type: 'info', message: `Reconnecting... Attempt ${this.reconnectAttempts}` })
-        this.connect()
+        store.addLog({ type: 'info', message: `Reconnecting... Attempt ${this.reconnectAttempts}` })
+        this.connect(store)
       }, 3000)
     }
   }
